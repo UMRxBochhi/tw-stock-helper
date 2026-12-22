@@ -1,67 +1,16 @@
 name: 每日更新
-
-on:
-  schedule:                       # 時間是 UTC，台北時間要加 8 小時
-    - cron: '23 11 * * 1-5'       # 台北週一到週五 19:23
-    - cron: '47 13 * * 1-5'       # 台北 21:47，前一次沒成功才會真的重抓
-  workflow_dispatch:              # 在 Actions 頁面手動執行
-    inputs:
-      mode:
-        description: 平常選 auto；force 重抓收盤；rank 重排名單
-        type: choice
-        options: [auto, force, rank]
-        default: auto
-  push:                           # 改了網頁或程式就重新發布
-    branches: [main]
-
-permissions:
-  contents: write
-  pages: write
-  id-token: write
-
-concurrency:
-  group: daily
-  cancel-in-progress: false
-
+on: {workflow_dispatch: {}}
+permissions: {contents: read}
 jobs:
-  update:
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-
-      - name: 抓最新資料
-        if: github.event_name != 'push'
-        env:
-          MODE: ${{ inputs.mode }}
-        run: |
-          case "$MODE" in force|rank) ARG="$MODE" ;; *) ARG="" ;; esac
-          python3 update.py $ARG || { echo '第一次沒成功，5 分鐘後再試'; sleep 300; python3 update.py $ARG; }
-
-      - name: 存回儲存庫
-        id: save
-        run: |
-          git add site/data
-          if git diff --cached --quiet; then
-            echo '資料沒有變'
-          else
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git commit -q -m "更新資料 $(python3 -c "import json; print(json.load(open('site/data/now.json'))['date'])")"
-            git push
-            echo 'changed=1' >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: 準備網頁
-        if: steps.save.outputs.changed == '1' || github.event_name != 'schedule'
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: site
-
-      - name: 發布網頁
-        id: deploy
-        if: steps.save.outputs.changed == '1' || github.event_name != 'schedule'
-        uses: actions/deploy-pages@v5
+      - run: cp site/data/list.json /tmp/old.json; python3 update.py rank
+      - run: |
+          python3 - <<'PY'
+          import json
+          a,b=(json.load(open(p))for p in('/tmp/old.json','site/data/list.json'));f=lambda x,n:[r['code'] for r in x['rows'][:n]]
+          print('RESULT',{k:(a[k],b[k]) for k in('ym','date','pool','cover')},'top40',len(set(f(a,40))&set(f(b,40))),'top100',len(set(f(a,100))&set(f(b,100))),'LIST',','.join(f(b,100)))
+          PY
