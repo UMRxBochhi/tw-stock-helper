@@ -1,0 +1,11 @@
+name: 排程測試
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "排程有啟動，名義帳號 ${{ github.actor }}"
