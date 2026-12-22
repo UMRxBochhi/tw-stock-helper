@@ -63,6 +63,7 @@ main.wrap{padding-top:20px;padding-bottom:36px}
 .lb{display:none}
 .wr{display:inline-block;min-width:3.4em}
 #cmp td:first-child{white-space:nowrap}
+.note a{color:inherit;font-weight:700}
 .note{background:var(--half);color:var(--halfink);border-radius:18px;padding:12px 18px;margin-bottom:16px;box-shadow:0 8px 20px var(--shade)}
 
 .buy{display:grid;grid-template-columns:300px minmax(0,1fr);gap:22px;align-items:start}
@@ -325,6 +326,33 @@ function missed(){let n=0;const t=new Date(iso(N.date)+'T12:00'),now=new Date();
 const left=h=>h.q-h.s.reduce((a,t)=>a+t.q,0);
 function top(c,d){const T=PX[c]?.[4];if(!T)return null;d=key(d);const i=W.findIndex(x=>x>=d);return i<0?null:T.find(t=>t[0]>=i)||null}
 
+/* ---------- GitHub 排程晚到時，打開網頁就直接向證交所補抓大盤和上市股收盤 ---------- */
+let base='',busy=false;                               // base：補抓前的資料日（空的代表沒補抓）
+const wk=d=>`${zh(d)}（${'日一二三四五六'[new Date(iso(d)+'T12:00').getDay()]}）`, roc=t=>{const m=/^(\d{2,3})\/(\d\d)\/(\d\d)$/.exec(String(t).trim());return m?`${+m[1]+1911}${m[2]}${m[3]}`:''};
+const RUN=location.hostname.endsWith('.github.io')?`https://github.com/${location.hostname.split('.')[0]}/${location.pathname.split('/')[1]}/actions/workflows/daily.yml`:'';
+const nap=t=>new Promise(f=>setTimeout(f,t)), avg=(a,n)=>a.slice(-n).reduce((x,y)=>x+y,0)/n, r1=x=>Math.round(x*10)/10;
+async function twse(u){const r=await fetch(`https://www.twse.com.tw/rwd/zh/${u}&response=json`,{signal:AbortSignal.timeout?.(15e3)});if(!r.ok)throw Error('證交所 '+r.status);const j=await r.json();return j.stat==='OK'?j:null}
+function due(){const t=new Date();if(t.getHours()<14)t.setDate(t.getDate()-1);while(!(t.getDay()%6)||OFF.has(ymd(t)))t.setDate(t.getDate()-1);return ymd(t)}      // 現在應該已經有收盤價的最後一個交易日
+async function catchUp(){
+  if(busy||!N?.ix||due()<=N.date)return;busy=true;drawTop();
+  try{
+    const ms=[],X=[];for(let y=+N.date.slice(0,4),m=+N.date.slice(4,6),e=today().slice(0,6);;m++){if(m>12){m=1;y++}const k=`${y}${String(m).padStart(2,'0')}`;if(k>e)break;ms.push(k)}
+    if(ms.length>3)return;
+    for(const m of ms)for(const a of(await twse(`TAIEX/MI_5MINS_HIST?date=${m}01`))?.data||[]){const d=roc(a[0]),c=num(a[4]);if(d>N.date&&c>0)X.push([d,c])}
+    X.sort((a,b)=>a[0]<b[0]?-1:1);const Q=[];
+    for(const[i,[d,c]]of X.entries()){                // 大盤每天都要補，個股只補最近 5 天
+      let T=null;if(i>=X.length-5){if(i)await nap(1200);const j=await twse(`afterTrading/MI_INDEX?date=${d}&type=ALLBUT0999`);T=j?.tables?.find(t=>t.fields?.[0]==='證券代號'&&t.fields[8]==='收盤價')?.data;if(!(T?.length>900))break}
+      Q.push([d,c,T])}
+    for(const q of Q)addDay(...q)
+  }finally{busy=false;draw()}}
+function addDay(d,c,T){
+  const old=N.date;base=base||old;N.date=d;N.ix.push(c);DAYS.push(d);W.push(d);const M=new Map((T||[]).map(a=>[String(a[0]).trim(),a]));
+  for(const[k,x]of Object.entries(PX)){const a=x[1]?M.get(k):null,p=a?num(a[8]):null;if(!(p>0)){x[5]=x[5]||old;continue}
+    const g=(/\+/.test(a[9])?1:/-/.test(a[9])?-1:0)*(num(a[10])||0);x[3]=/X/.test(a[9])?null:r1(g/(p-g)*100);x[2]=p;x.length=5;while(x[4].length&&x[4].at(-1)[1]<=p)x[4].pop();x[4].push([W.length-1,p])}
+  for(const k of N.picks){const x=PX[k.code];if(x&&!x[5]){k.price=x[2];k.chg=x[3]}else k.old=x?.[5]||old}
+  const m=N.market,v=N.ix,a=avg(v,20),b=avg(v,60),y=v.slice(-250),hi=Math.max(...y);
+  Object.assign(m,{date:iso(d),day:wk(d),close:Math.round(c),chg:r1((c/v.at(-2)-1)*100),ma20:Math.round(a),ma60:Math.round(b),hi:Math.round(hi),hiday:zh(DAYS.slice(-250)[y.indexOf(hi)]),dd:r1((c/hi-1)*100),state:c>b?1:c>a?2:3,fresh:0,nextday:wk(ahead(1))})}
+
 /* ---------- 規則：這檔現在該怎麼做 ---------- */
 function judge(h){
   const q=left(h),x=PX[h.c],last=x?x[2]:null,rk=R[h.c]?.rank,n=nth(h.d,N.date),nL=nth(h.d,N.list),nx=N.market.nextday,o={q,last,rk,n,act:'keep',word:'續抱',why:''};
@@ -337,7 +365,7 @@ function judge(h){
   else if(n<HMIN)o.why=(h.s.length?'已經先賣一部分，剩下的':'')+`再抱 ${HMIN-n} 個交易日才滿 60 天（大約 ${zh(ahead(HMIN-n),1)}）。`+(h.s.length?'':`收盤到 ${pr(Math.ceil((h.p*TP-h.v)*100)/100)} 元就先賣一半。`);
   else if(rk)o.why=`滿 60 天了，還在第 ${rk} 名，續抱。`+(h.s.length?'':`收盤到 ${pr(Math.ceil((h.p*TP-h.v)*100)/100)} 元就先賣一半。`);
   else o.why=`滿 60 天了，但現在不在前 100 名。${N.market.rankday}換名單時還是不在，就賣掉。`;
-  if(last==null)o.why='查不到這檔的收盤價，請自己看盤。'+o.why;else if(x[5])o.why+=`（價格是 ${zh(x[5])}的，這天之後沒有成交資料）`;
+  if(last==null)o.why='查不到這檔的收盤價，請自己看盤。'+o.why;else if(x[5])o.why+=base&&!x[1]?`（上櫃股的價格只到 ${zh(x[5])}，晚一點會再更新）`:`（價格是 ${zh(x[5])}的，這天之後沒有成交資料）`;
   return o}
 
 /* ---------- 規則：現在該買什麼、買多少 ---------- */
@@ -361,13 +389,14 @@ const shares=n=>n>=1000?`${nf(Math.floor(n/1000))} 張${n%1000?' '+n%1000+' 股'
 const nm=(r,note)=>el('td',{class:'nm c2'},el('b',{},r.name),el('span',{},r.code),note&&el('small',{},note));
 const head=(...h)=>el('thead',{},el('tr',{},h.map(([t,c])=>el('th',{class:c,scope:'col'},t))));
 function drawTop(){
-  const m=N.market;$('asof').textContent=`${m.day}收盤`;
+  const m=N.market;$('asof').textContent=`${m.day}收盤${busy?'，更新中…':''}`;
   $('verdict').textContent={1:'可以買滿',2:'最多投入五成',3:'先不要買新股'}[m.state];
   $('why').textContent={1:'大盤站在季線上。',2:'大盤站上月線，但還在季線下。',3:'大盤跌破月線，也在季線下。手上的股票照規則續抱。'}[m.state]+(m.dd<-10?`離 ${m.hiday}的高點還有 ${nf(-m.dd,1)}%。`:'');
   const it=(t,v,s)=>el('div',{},el('dt',{},t),el('dd',{},nf(v),el('span',{},s)));
   put($('idx'),it('加權指數',m.close,(m.chg>0?'漲 ':m.chg<0?'跌 ':'')+nf(Math.abs(m.chg),1)+'%'),it('月線',m.ma20,m.close>m.ma20?'站上':'跌破'),it('季線',m.ma60,m.close>m.ma60?'站上':'還在下面'));
-  const k=missed(),w=[];if(k>=2)w.push(`資料停在 ${zh(N.date)}，已經 ${k} 個交易日沒更新，先不要照這頁下單。`);if(m.pending)w.push(`${m.rankmonth} 月營收還沒公布齊，名單先沿用上個月的，下個交易日會再試。`);if(!canStore)w.push('這個瀏覽器不讓網頁存資料（可能是無痕模式），關掉後資金和持股都會不見。');
-  $('warn').textContent=w.join(' ');$('warn').hidden=!w.length}
+  const k=busy?0:missed(),late=N.nextrank<=N.date&&N.list<N.nextrank&&!m.pending,w=[];if(k)w.push(`資料停在 ${zh(N.date)}，少了 ${k} 個交易日，先不要照這頁下單。`);if(late)w.push('該換新名單了，但還沒重排好，先不要照舊名單買。');if(m.pending)w.push(`${m.rankmonth} 月營收還沒公布齊，名單先沿用上個月的，下個交易日會再試。`);if(!canStore)w.push('這個瀏覽器不讓網頁存資料（可能是無痕模式），關掉後資金和持股都會不見。');
+  put($('warn'),w.join(' '),RUN&&(k||late||m.pending)&&[' ',el('a',{href:RUN,target:'_blank',rel:'noopener'},'手動更新'),'：登入 GitHub 後按 Run workflow，等幾分鐘再重新整理。']);$('warn').hidden=!w.length;
+  $('foot').textContent=(base?`大盤和上市股價是 ${zh(N.date)}的，打開網頁時直接向證交所抓的。上櫃股價和過熱註記到 ${zh(base)}。`:`${m.checkedday} 更新。`)+'照回測規則算出來的結果，不是投資建議。過去的報酬不代表以後也會一樣。'}
 function seg(n,opts,cur,f){put(n,opts.map(([v,t])=>el('button',{type:'button','aria-pressed':String(v===cur),on:{click:()=>f(v)}},t)))}
 function drawBuy(){
   const P=plan(),m=N.market;
@@ -379,7 +408,7 @@ function drawBuy(){
   $('plansub').textContent=(P.st===3?'等大盤站回月線再買。':full?'投入的錢已經到上限，或名單裡的都買了。':(m.fresh?`${m.nextday}開盤買。`:`名單是 ${m.listday}排的，晚幾天進場回測差不多。`)+(P.cap?'股數用最近收盤價估，實際照成交價調整。':'填上總資金，就會算出每檔買幾股。'))+`下次換名單：${m.rankday}。`;
   $('copy').hidden=!(P.cap&&P.buy.length);
   const t=$('plan');t.hidden=!P.buy.length;t.classList.toggle('none',!P.cap);
-  put(t,head(['順位','c1'],['股票','c2'],['收盤','r c3'],['買多少','r c4'],['大約','r c5'],['','c6']),el('tbody',{},P.buy.map((b,i)=>el('tr',{},el('td',{class:'c1 mut'},i+1),nm(b.r,b.r.note),
+  put(t,head(['順位','c1'],['股票','c2'],['收盤','r c3'],['買多少','r c4'],['大約','r c5'],['','c6']),el('tbody',{},P.buy.map((b,i)=>el('tr',{},el('td',{class:'c1 mut'},i+1),nm(b.r,[b.r.note,b.r.old&&`股價是 ${zh(b.r.old)}的`].filter(Boolean).join('、')),
     el('td',{class:'r c3'},pr(b.r.price),' ',el('span',{class:'sm '+cl(b.r.chg)},b.r.chg==null?'':sg(b.r.chg))),el('td',{class:'r c4 big'},b.sh?shares(b.sh):'—'),el('td',{class:'r c5'},b.c?wan(b.c):'—'),
     el('td',{class:'r c6'},el('button',{class:'btn sl',type:'button','aria-label':`${b.r.name}買了，記下來`,on:{click:()=>openBuy(null,{c:b.r.code,q:b.sh,p:b.r.price})}},'記下來'))))));
   $('restsum').textContent=`名單裡這次不買的（${P.rest.length} 檔）`;$('rest').hidden=!P.rest.length;
@@ -449,8 +478,8 @@ const tabs=[...document.querySelectorAll('nav button')];tabs.forEach((b,i)=>{b.a
 addEventListener('hashchange',()=>show(location.hash.slice(1)));
 
 async function fresh(){
-  const[n,p]=await Promise.all([get('now'),get('px')]);if(N&&n.market.checked===N.market.checked)return draw();
-  N=n;PX=p.px;W=p.days;DAYS=n.days;OFF=new Set(n.off);R=Object.fromEntries(n.picks.map(r=>[r.code,r]));$('foot').textContent=`${n.market.checkedday} 更新。照回測規則算出來的結果，不是投資建議。過去的報酬不代表以後也會一樣。`;draw()}
+  const[n,p]=await Promise.all([get('now'),get('px')]);if(N&&(n.market.checked===N.market.checked||n.date<N.date)){draw();return catchUp()}
+  if(busy)return;N=n;PX=p.px;W=p.days;DAYS=n.days;OFF=new Set(n.off);R=Object.fromEntries(n.picks.map(r=>[r.code,r]));base='';draw();return catchUp()}
 load();fields();show(location.hash.slice(1));
 fresh().catch(()=>{if(N)return;$('asof').textContent='';$('verdict').textContent='讀不到資料';$('why').textContent='可能是網路斷了，重新整理再試一次。你記的持股還在。'});
 get('backtest').then(b=>{BT=b;drawTest()},()=>{$('bth').textContent='回測數字讀不到，請重新整理'});

@@ -292,9 +292,9 @@ def run(mode=''):
     if lost > 5: raise RuntimeError(f'{lost} 檔抓不到價格，先不更新')
     ma = lambda n: mean(px[-n:]); hi = max(px[-250:]); hd = days[-250:][px[-250:].index(hi)]; nr, nb = next_rank(D, H); nx = opening(day(D) + dt.timedelta(1), H).strftime('%Y%m%d'); pend = bool(sig) and st['ym'] < ym; iso = f'{D[:4]}-{D[4:6]}-{D[6:]}'
     m = dict(key='now', date=iso, day=zh(D), close=round(px[-1]), chg=round((px[-1]/px[-2]-1)*100, 1), ma20=round(ma(20)), ma60=round(ma(60)), hi=round(hi), hiday=zh(hd, False), dd=round((px[-1]/hi-1)*100, 1), state=1 if px[-1] > ma(60) else 2 if px[-1] > ma(20) else 3, nbuy=k, fresh=int(st['date'] == D), pending=int(pend), nextday=zh(nx), listday=zh(st['date'], False), listmonth=st['ym'] % 100, pool=st['pool'], cover=st['cover'], total=st['total'], rankday=zh(nr), rankmonth=(ym if pend else prev(int(nr[:6]))) % 100, buyday=zh(nb), checked=now.isoformat(timespec='seconds'), checkedday=f'{now.month} 月 {now.day} 日 {now:%H:%M}')
-    px = market_px(D, days, O, st, rows, out)                 # 全部算完才一起寫檔，任何一步失敗都保留上次的資料
+    px0 = px; px = market_px(D, days, O, st, rows, out)                 # 全部算完才一起寫檔，任何一步失敗都保留上次的資料
     if changed: save(f'{out}/list.json', st)
-    save(f'{out}/px.json', px); save(f'{out}/now.json', dict(date=D, market=m, picks=rows, days=days[-300:], off=sorted(h for h in H if h > D), list=st['date'], nextrank=nr, nextbuy=nb))
+    save(f'{out}/px.json', px); save(f'{out}/now.json', dict(date=D, market=m, picks=rows, days=days[-300:], ix=[round(v, 2) for v in px0[-300:]], off=sorted(h for h in H if h > D), list=st['date'], nextrank=nr, nextbuy=nb))
     print(f'OK 資料日 {iso}｜加權 {m["close"]:,}（{m["chg"]:+.1f}%）月線 {m["ma20"]:,} 季線 {m["ma60"]:,}｜狀態 {m["state"]}｜可買 {k} 檔，過熱 {sum(r["buy"] == "過熱不買" for r in rows if r["rank"] <= TOP)} 檔｜名單 {st["ym"]} 營收、{st["date"]} 排名{"（本次重排）" if changed else ""}｜下次 {nr}｜官方收盤 {len(O)} 檔，其中校正 {fix or "無"}｜{time.time()-T0:.0f} 秒')
     if list(X)[-1] < today and opening(now.date(), H) == now.date() and now.hour >= 14: print('注意：今天的收盤資料還沒公布，這次用的是前一個交易日')
 
