@@ -32,6 +32,8 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: main                   # 一定拿最新的 main，避免存回時衝突
 
       - name: 抓最新資料
         if: github.event_name != 'push'
@@ -42,7 +44,6 @@ jobs:
           python3 update.py $ARG || { echo '第一次沒成功，5 分鐘後再試'; sleep 300; python3 update.py $ARG; }
 
       - name: 存回儲存庫
-        id: save
         run: |
           git add site/data
           if git diff --cached --quiet; then
@@ -52,16 +53,13 @@ jobs:
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git commit -q -m "更新資料 $(python3 -c "import json; print(json.load(open('site/data/now.json'))['date'])")"
             git push
-            echo 'changed=1' >> "$GITHUB_OUTPUT"
           fi
 
       - name: 準備網頁
-        if: steps.save.outputs.changed == '1' || github.event_name != 'schedule'
         uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
       - name: 發布網頁
         id: deploy
-        if: steps.save.outputs.changed == '1' || github.event_name != 'schedule'
         uses: actions/deploy-pages@v5
