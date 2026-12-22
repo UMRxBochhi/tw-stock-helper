@@ -248,10 +248,10 @@ def market_px(D, days, O, st, rows, out):
 def run(mode=''):
     out = DATA; force = mode == 'rank'; now = dt.datetime.now(TPE); today = now.strftime('%Y%m%d'); st = load(f'{out}/list.json'); was = load(f'{out}/now.json', {}); H = holidays() | set(was.get('off') or [])      # 休市日抓不到時沿用上次的
     if st is None and not force: raise SystemExit('找不到 site/data/list.json，請先執行 python3 update.py rank')
-    if not mode and was.get('date') and not was['market']['pending']:                   # 沒有新的交易日就不用整份重抓
+    if not mode and was.get('date') and not was['market']['pending']:                   # 沒有新的交易日就不用整份重抓；傍晚 5 點前抓的不算，正式收盤價還沒公布
         due = now.date() if now.hour >= 14 else now.date() - dt.timedelta(1)
         while due.weekday() > 4 or due.strftime('%Y%m%d') in H: due -= dt.timedelta(1)
-        if was['date'] >= due.strftime('%Y%m%d'): print(f'已經是最新（{was["date"]}），不用更新'); return
+        if was['date'] >= due.strftime('%Y%m%d') and was['market']['checked'] >= f'{due}T17:00': print(f'已經是最新（{was["date"]}），不用更新'); return
     X = index()
     for _ in range(3):                                        # 交易日傍晚還沒看到今天的收盤指數，就等一下再抓
         if list(X)[-1] >= today or now.hour < 14 or opening(now.date(), H) != now.date(): break
